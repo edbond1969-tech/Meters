@@ -7,12 +7,24 @@ import com.example.meters.data.database.Reading
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
-import java.text.SimpleDateFormat
 import java.util.*
 
 class CsvExporter {
+    private val monthNames = arrayOf(
+        "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+        "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
+    )
 
-    private val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
+    private fun monthKey(timestamp: Long): Int {
+        val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
+        return cal.get(Calendar.YEAR) * 12 + cal.get(Calendar.MONTH)
+    }
+
+    private fun formatMonthLabel(key: Int): String {
+        val year = key / 12
+        val month = key % 12
+        return "${monthNames[month]} $year"
+    }
 
     fun exportToCsv(
         readingsByCounter: Map<Int, List<Reading>>,
@@ -21,110 +33,61 @@ class CsvExporter {
         outputFile: File
     ): Boolean {
         return try {
-            if (readingsByCounter.isEmpty() || counters.isEmpty() || places.isEmpty()) {
+            if (readingsByCounter.isEmpty() || counters.isEmpty()) {
                 Log.w("CsvExporter", "Нет данных для экспорта")
                 return false
             }
 
-            val sortedDates = collectAllDates(readingsByCounter)
-            if (sortedDates.isEmpty()) {
-                Log.w("CsvExporter", "Нет дат для экспорта")
-                return false
-            }
+            val sortedMonthKeys = readingsByCounter.values
+                .flatten()
+                .map { monthKey(it.date) }
+                .distinct()
+                .sorted()
+            if (sortedMonthKeys.isEmpty()) return false
 
             FileOutputStream(outputFile).use { fos ->
-                fos.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()))
+                fos.write(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())) // UTF-8 BOM для Excel
                 OutputStreamWriter(fos, Charsets.UTF_8).use { writer ->
-                    writeCsvContent(writer, places, counters, readingsByCounter, sortedDates)
+                    val header = listOf("Помещение", "Счётчик", "Зав. №", "Ед.") +
+                            sortedMonthKeys.map { formatMonthLabel(it) }
+                    writer.appendLine(header.joinToString(";"))
+
+                    fun writeRows(placeName: String, list: List<Counter>) {
+                        for (counter in list) {
+                            val readings = (readingsByCounter[counter.id] ?: emptyList()).sortedBy { it.date }
+                            val byMonth = mutableMapOf<Int, Double>()
+                            for (r in readings) {
+                                byMonth[monthKey(r.date)] = r.value
+                            }
+                            val cells = listOf(
+                                placeName,
+                                counter.name,
+                                counter.serialNumber,
+                                counter.unit
+                            ) + sortedMonthKeys.map { key ->
+                                byMonth[key]?.toString()?.replace('.', ',') ?: ""
+                            }
+                            writer.appendLine(cells.joinToString(";"))
+                        }
+                    }
+
+                    for (place in places) {
+                        val placeCounters = counters.filter { it.placeId == place.id }
+                        if (placeCounters.isNotEmpty()) {
+                            writeRows(place.name, placeCounters)
+                        }
+                    }
+
+                    val orphans = counters.filter { c -> places.none { it.id == c.placeId } }
+                    if (orphans.isNotEmpty()) {
+                        writeRows("Без помещения", orphans)
+                    }
                 }
             }
-            Log.d("CsvExporter", "CSV сохранён: ${outputFile.absolutePath}")
             true
         } catch (e: Exception) {
-            Log.e("CsvExporter", "Ошибка экспорта: ${e.message}", e)
+            Log.e("CsvExporter", "Ошибка экспорта CSV", e)
             false
-        }
-    }
-
-    private fun collectAllDates(readingsByCounter: Map<Int, List<Reading>>): List<Long> {
-        val allDates = mutableSetOf<Long>()
-        for ((_, readings) in readingsByCounter) {
-            for (reading in readings) {
-                val dayStart = reading.date / (24 * 60 * 60 * 1000) * (24 * 60 * 60 * 1000)
-                allDates.add(dayStart)
-            }
-        }
-        return allDates.sorted()
-    }
-
-    private fun writeCsvContent(
-        writer: OutputStreamWriter,
-        places: List<Place>,
-        counters: List<Counter>,
-        readingsByCounter: Map<Int, List<Reading>>,
-        sortedDates: List<Long>
-    ) {
-        // Заголовки с колонками: Владелец, Помещение, Тип, Ед., Счётчик, Зав. №, Коэф., показатели, даты...
-        val headers = mutableListOf("Владелец", "Помещение", "Тип", "Ед.", "Счётчик", "Зав. №", "Коэф.", "показатели")
-        for (date in sortedDates) {
-            headers.add(dateFormat.format(Date(date)))
-        }
-        writer.write(headers.joinToString(";") + "\n")
-
-        for (place in places) {
-            val countersForPlace = counters.filter { it.placeId == place.id }
-            if (countersForPlace.isEmpty()) {
-                val owner = place.owner.ifBlank { place.name }
-                writer.write("$owner;${place.name};;;;;;;\n")
-                writer.write("\n")
-                continue
-            }
-
-            for (counter in countersForPlace) {
-                val readings = readingsByCounter[counter.id] ?: emptyList()
-                if (readings.isEmpty()) continue
-
-                val dailyReadings = readings
-                    .groupBy { it.date / (24 * 60 * 60 * 1000) * (24 * 60 * 60 * 1000) }
-                    .mapValues { entry -> entry.value.maxByOrNull { it.date }!! }
-                    .toSortedMap()
-
-                val owner = place.owner.ifBlank { place.name }
-                val typeDisplay = when (counter.type) {
-                    "electricity" -> "Свет"
-                    "water" -> "Вода"
-                    "gas" -> "Газ"
-                    else -> counter.type
-                }
-                val unit = counter.unit
-                val counterName = counter.name
-                val serial = counter.serialNumber.ifBlank { "" }
-                val coef = counter.correctionFactor.toString()
-
-                // Строка показаний
-                val readingRow = mutableListOf(owner, place.name, typeDisplay, unit, counterName, serial, coef, "показание")
-                for (date in sortedDates) {
-                    val reading = dailyReadings[date]
-                    readingRow.add(reading?.value?.toString() ?: "")
-                }
-                writer.write(readingRow.joinToString(";") + "\n")
-
-                // Строка расхода
-                val consumptionRow = mutableListOf(owner, place.name, "", "", "", "", "", "расход")
-                var prev: Reading? = null
-                for (date in sortedDates) {
-                    val current = dailyReadings[date]
-                    if (current != null && prev != null) {
-                        val consumption = current.value - prev.value
-                        consumptionRow.add(if (consumption != 0.0) consumption.toString() else "")
-                    } else {
-                        consumptionRow.add("")
-                    }
-                    prev = current ?: prev
-                }
-                writer.write(consumptionRow.joinToString(";") + "\n")
-            }
-            writer.write("\n")
         }
     }
 }

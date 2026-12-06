@@ -14,10 +14,24 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 class ExcelExporter(private val context: Context) {
-
     private val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.getDefault())
+    private val monthNames = arrayOf(
+        "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+        "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
+    )
 
-    // ---- ЭКСПОРТ ВСЕХ ПОКАЗАНИЙ (с группировкой по датам) ----
+    private fun monthKey(timestamp: Long): Int {
+        val cal = Calendar.getInstance().apply { timeInMillis = timestamp }
+        return cal.get(Calendar.YEAR) * 12 + cal.get(Calendar.MONTH)
+    }
+
+    private fun formatMonthLabel(key: Int): String {
+        val year = key / 12
+        val month = key % 12
+        return "${monthNames[month]} $year"
+    }
+
+    // ---- ЭКСПОРТ ВСЕХ ПОКАЗАНИЙ (группировка по месяцам) ----
     fun exportToExcel(
         readingsByCounter: Map<Int, List<Reading>>,
         counters: List<Counter>,
@@ -25,100 +39,75 @@ class ExcelExporter(private val context: Context) {
         fileName: String = "export_${System.currentTimeMillis()}"
     ): File? {
         return try {
-            if (readingsByCounter.isEmpty()) {
-                println("📊 ExcelExporter: нет данных для экспорта")
-                return null
-            }
+            if (readingsByCounter.isEmpty()) return null
 
-            println("📊 ExcelExporter: экспортируем данные")
+            val sortedMonthKeys = readingsByCounter.values
+                .flatten()
+                .map { monthKey(it.date) }
+                .distinct()
+                .sorted()
+            if (sortedMonthKeys.isEmpty()) return null
 
             val file = File(context.cacheDir, "$fileName.xls")
             val workbook: WritableWorkbook = Workbook.createWorkbook(file)
             val sheet: WritableSheet = workbook.createSheet("Показания", 0)
 
-            // ---- 1. Собираем все уникальные даты ----
-            val allDates = mutableSetOf<Long>()
-            for ((_, readings) in readingsByCounter) {
-                for (reading in readings) {
-                    allDates.add(reading.date)
-                }
-            }
-            val sortedDates = allDates.sorted()
-
-            if (sortedDates.isEmpty()) {
-                println("📊 ExcelExporter: нет дат")
-                return null
-            }
-
-            // ---- 2. Заголовки ----
             var colNum = 0
             sheet.addCell(Label(colNum++, 0, "Помещение"))
             sheet.addCell(Label(colNum++, 0, "Счётчик"))
-            for (date in sortedDates) {
-                sheet.addCell(Label(colNum++, 0, dateFormat.format(Date(date))))
+            sheet.addCell(Label(colNum++, 0, "Ед."))
+            for (key in sortedMonthKeys) {
+                sheet.addCell(Label(colNum++, 0, formatMonthLabel(key)))
             }
 
-            // ---- 3. Заполняем данные ----
             var rowNum = 1
 
-            // Сначала идут помещения с привязкой
-            for (place in places) {
-                val countersForPlace = counters.filter { it.placeId == place.id }
-                if (countersForPlace.isEmpty()) continue
-
-                // Заголовок помещения
-                sheet.addCell(Label(0, rowNum, "🏠 ${place.name}"))
+            fun writeCounterRows(placeTitle: String, placeCounters: List<Counter>) {
+                sheet.addCell(Label(0, rowNum, placeTitle))
                 rowNum++
 
-                // Для каждого счётчика — строка
-                for (counter in countersForPlace) {
-                    val readings = readingsByCounter[counter.id] ?: emptyList()
-                    val readingsMap = readings.associateBy { it.date }
-
-                    sheet.addCell(Label(0, rowNum, "")) // пусто под названием помещения
-                    sheet.addCell(Label(1, rowNum, counter.name))
-
-                    var colIndex = 2
-                    for (date in sortedDates) {
-                        val reading = readingsMap[date]
-                        val value = reading?.value ?: 0.0
-                        sheet.addCell(jxl.write.Number(colIndex++, rowNum, value))
+                for (counter in placeCounters) {
+                    val readings = (readingsByCounter[counter.id] ?: emptyList()).sortedBy { it.date }
+                    val byMonth = mutableMapOf<Int, Double>()
+                    for (r in readings) {
+                        byMonth[monthKey(r.date)] = r.value
                     }
-                    rowNum++
-                }
-
-                // Пустая строка между помещениями
-                rowNum++
-            }
-
-            // ---- 4. Счётчики без помещения ----
-            val noPlaceCounters = counters.filter { it.placeId == 0 }
-            if (noPlaceCounters.isNotEmpty()) {
-                sheet.addCell(Label(0, rowNum, "🏠 Без помещения"))
-                rowNum++
-                for (counter in noPlaceCounters) {
-                    val readings = readingsByCounter[counter.id] ?: emptyList()
-                    val readingsMap = readings.associateBy { it.date }
 
                     sheet.addCell(Label(0, rowNum, ""))
                     sheet.addCell(Label(1, rowNum, counter.name))
+                    sheet.addCell(Label(2, rowNum, counter.unit))
 
-                    var colIndex = 2
-                    for (date in sortedDates) {
-                        val reading = readingsMap[date]
-                        val value = reading?.value ?: 0.0
-                        sheet.addCell(jxl.write.Number(colIndex++, rowNum, value))
+                    var colIndex = 3
+                    for (key in sortedMonthKeys) {
+                        val value = byMonth[key]
+                        if (value != null) {
+                            sheet.addCell(jxl.write.Number(colIndex, rowNum, value))
+                        } else {
+                            sheet.addCell(Label(colIndex, rowNum, ""))
+                        }
+                        colIndex++
                     }
                     rowNum++
                 }
+                rowNum++
+            }
+
+            for (place in places) {
+                val countersForPlace = counters.filter { it.placeId == place.id }
+                if (countersForPlace.isNotEmpty()) {
+                    writeCounterRows(place.name, countersForPlace)
+                }
+            }
+
+            val noPlaceCounters = counters.filter { c -> places.none { it.id == c.placeId } }
+            if (noPlaceCounters.isNotEmpty()) {
+                writeCounterRows("Без помещения", noPlaceCounters)
             }
 
             workbook.write()
             workbook.close()
-            println("📊 ExcelExporter: файл сохранён: ${file.absolutePath}")
             file
         } catch (e: Exception) {
-            println("📊 ExcelExporter: ошибка - ${e.message}")
             e.printStackTrace()
             null
         }
@@ -130,12 +119,7 @@ class ExcelExporter(private val context: Context) {
         fileName: String = "summary_${System.currentTimeMillis()}"
     ): File? {
         return try {
-            if (summaryItems.isEmpty()) {
-                println("📊 ExcelExporter: summaryItems пуст")
-                return null
-            }
-
-            println("📊 ExcelExporter: экспортируем ${summaryItems.size} групп")
+            if (summaryItems.isEmpty()) return null
 
             val file = File(context.cacheDir, "$fileName.xls")
             val workbook: WritableWorkbook = Workbook.createWorkbook(file)
@@ -156,7 +140,7 @@ class ExcelExporter(private val context: Context) {
                     sheet.addCell(Label(1, rowNum, counter.name))
                     sheet.addCell(Label(2, rowNum, counter.type))
                     sheet.addCell(Label(3, rowNum, counter.unit))
-                    sheet.addCell(Label(4, rowNum, reading?.value?.toString() ?: "0.0"))
+                    sheet.addCell(Label(4, rowNum, reading?.value?.toString() ?: ""))
                     sheet.addCell(Label(5, rowNum, if (reading != null) dateFormat.format(Date(reading.date)) else ""))
                     sheet.addCell(Label(6, rowNum, counterItem.consumption.toString()))
                     sheet.addCell(Label(7, rowNum, counter.correctionFactor.toString()))
@@ -166,10 +150,8 @@ class ExcelExporter(private val context: Context) {
 
             workbook.write()
             workbook.close()
-            println("📊 ExcelExporter: файл сохранён: ${file.absolutePath}")
             file
         } catch (e: Exception) {
-            println("📊 ExcelExporter: ошибка - ${e.message}")
             e.printStackTrace()
             null
         }
