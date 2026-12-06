@@ -152,16 +152,14 @@ private fun PlaceItem(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = place.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    style = MaterialTheme.typography.titleMedium
                 )
                 if (place.owner.isNotBlank()) {
                     Text(
                         text = place.owner,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

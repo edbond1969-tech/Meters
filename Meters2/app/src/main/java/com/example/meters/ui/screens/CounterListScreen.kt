@@ -63,7 +63,7 @@ fun CounterListScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (currentPlace?.owner?.isNotBlank() == true) {
                             Text(
                                 text = currentPlace.owner,
@@ -294,9 +294,7 @@ private fun CounterItem(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = counter.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    style = MaterialTheme.typography.titleMedium
                 )
                 Text(
                     text = "${counter.unit} · Коэф.: ${counter.correctionFactor}",
