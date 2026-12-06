@@ -6,6 +6,7 @@ import com.example.meters.data.database.Counter
 import com.example.meters.data.database.Reading
 import com.example.meters.data.repository.MeterRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,13 +23,17 @@ class CounterDetailViewModel(private val repository: MeterRepository) : ViewMode
         .flatMapLatest { id ->
             if (id != null && id > 0) repository.observeCounterById(id) else flowOf(null)
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val readings: StateFlow<List<Reading>> = selectedCounterId
         .flatMapLatest { id ->
             if (id != null && id > 0) repository.getReadings(id) else flowOf(emptyList())
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun observeCounter(counterId: Int): Flow<Counter?> = repository.observeCounterById(counterId)
+
+    fun observeReadings(counterId: Int): Flow<List<Reading>> = repository.getReadings(counterId)
 
     fun selectCounter(counterId: Int) {
         if (selectedCounterId.value != counterId) {

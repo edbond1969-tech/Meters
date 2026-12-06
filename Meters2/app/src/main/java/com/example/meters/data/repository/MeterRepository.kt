@@ -31,45 +31,32 @@ class MeterRepository(
     suspend fun getLastReading(counterId: Int): Reading? = readingDao.getLastReading(counterId)
 
     suspend fun addReadingAndRecalculate(counterId: Int, value: Double, date: Long, note: String = "") {
-        readingDao.insertReading(
-            Reading(
+        val factor = getCounterById(counterId)?.correctionFactor ?: 1.0
+        readingDao.insertAndRecalculate(
+            reading = Reading(
                 counterId = counterId,
                 value = value,
                 adjustedConsumption = 0.0,
                 date = date,
                 note = note
-            )
+            ),
+            correctionFactor = factor
         )
-        recalculateAllReadings(counterId)
     }
 
     suspend fun updateReadingAndRecalculate(counterId: Int, readingId: Int, newValue: Double) {
-        val readings = readingDao.getReadingsList(counterId)
-        val target = readings.find { it.id == readingId } ?: return
-        readingDao.updateReading(target.copy(value = newValue))
-        recalculateAllReadings(counterId)
+        val factor = getCounterById(counterId)?.correctionFactor ?: 1.0
+        readingDao.updateAndRecalculate(counterId, readingId, newValue, factor)
     }
 
     suspend fun deleteReadingAndRecalculate(counterId: Int, readingId: Int) {
-        readingDao.deleteReadingById(readingId)
-        recalculateAllReadings(counterId)
+        val factor = getCounterById(counterId)?.correctionFactor ?: 1.0
+        readingDao.deleteAndRecalculate(counterId, readingId, factor)
     }
 
     suspend fun recalculateAllReadings(counterId: Int) {
-        val counter = getCounterById(counterId) ?: return
-        val factor = counter.correctionFactor
-        val sortedAsc = readingDao.getReadingsList(counterId) // ORDER BY date ASC
-        for (i in sortedAsc.indices) {
-            val current = sortedAsc[i]
-            val expectedConsumption = if (i == 0) {
-                0.0
-            } else {
-                (current.value - sortedAsc[i - 1].value) * factor
-            }
-            if (current.adjustedConsumption != expectedConsumption) {
-                readingDao.updateReading(current.copy(adjustedConsumption = expectedConsumption))
-            }
-        }
+        val factor = getCounterById(counterId)?.correctionFactor ?: 1.0
+        readingDao.recalculateAll(counterId, factor)
     }
 
     // ---- Помещения ----

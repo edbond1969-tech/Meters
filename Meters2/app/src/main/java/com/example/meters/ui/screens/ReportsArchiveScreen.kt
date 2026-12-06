@@ -1,5 +1,7 @@
 package com.example.meters.ui.screens
 
+import android.app.Activity
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -112,10 +114,24 @@ fun ReportsArchiveScreen(
                             val success = viewModel.restoreBackupFromUri(context, uri)
                             isBusy = false
                             pendingRestoreUri = null
-                            snackbarHostState.showSnackbar(
-                                if (success) "Бэкап восстановлен. Перезапустите приложение при необходимости."
-                                else "Ошибка восстановления"
-                            )
+                            if (success) {
+                                val restartIntent = context.packageManager
+                                    .getLaunchIntentForPackage(context.packageName)
+                                    ?.apply {
+                                        addFlags(
+                                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                                    Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                        )
+                                    }
+                                if (restartIntent != null) {
+                                    context.startActivity(restartIntent)
+                                    (context as? Activity)?.finishAffinity()
+                                } else {
+                                    snackbarHostState.showSnackbar("Бэкап восстановлен. Перезапустите приложение.")
+                                }
+                            } else {
+                                snackbarHostState.showSnackbar("Ошибка восстановления")
+                            }
                         }
                     }
                 ) {
