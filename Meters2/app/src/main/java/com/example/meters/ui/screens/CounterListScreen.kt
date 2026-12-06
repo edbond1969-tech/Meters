@@ -1,42 +1,48 @@
 package com.example.meters.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.example.meters.data.database.Counter
-import com.example.meters.ui.viewmodel.MainViewModel
-import android.util.Log
+import com.example.meters.ui.components.MeterTypes
+import com.example.meters.ui.components.parseNumberInput
+import com.example.meters.ui.navigation.Routes
+import com.example.meters.ui.viewmodel.PlacesViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CounterListScreen(
-    placeId: Int? = null,
-    viewModel: MainViewModel,
+    placeId: Int,
+    viewModel: PlacesViewModel,
     navController: NavController
 ) {
-    val allCounters by viewModel.counters.collectAsState(initial = emptyList())
-    val placeCounters by viewModel.getCountersForPlace(placeId ?: 0).collectAsState(initial = emptyList())
-    val counters = if (placeId != null && placeId != 0) placeCounters else allCounters
-
-    val places by viewModel.places.collectAsState(initial = emptyList())
+    val allCounters by viewModel.counters.collectAsState()
+    val placeCounters by viewModel.getCountersForPlace(placeId).collectAsState(initial = emptyList())
+    val counters = if (placeId > 0) placeCounters else allCounters
+    val places by viewModel.places.collectAsState()
     val currentPlace = places.find { it.id == placeId }
 
-    // Состояния для диалога редактирования
-    var showEditDialog by remember { mutableStateOf(false) }
     var editingCounter by remember { mutableStateOf<Counter?>(null) }
     var editName by remember { mutableStateOf("") }
     var editType by remember { mutableStateOf("electricity") }
@@ -44,98 +50,107 @@ fun CounterListScreen(
     var editCorrectionFactor by remember { mutableStateOf("1.0") }
     var editDigitLength by remember { mutableStateOf("7") }
     var editSerialNumber by remember { mutableStateOf("") }
-
-    // Состояния для диалога подтверждения удаления
-    var showDeleteDialog by remember { mutableStateOf(false) }
     var counterToDelete by remember { mutableStateOf<Counter?>(null) }
 
-    Log.d("CounterList", "placeId=$placeId, currentPlace=${currentPlace?.name}, counters=${counters.size}")
-
-    val error by viewModel.lastError.collectAsState()
-
     val title = when {
-        placeId != null && placeId != 0 && currentPlace != null -> "🏠 ${currentPlace.name}"
-        placeId != null && placeId != 0 -> "Помещение #$placeId"
+        placeId > 0 && currentPlace != null -> currentPlace.name
+        placeId > 0 -> "Помещение #$placeId"
         else -> "Все счётчики"
     }
 
     Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    val destination = if (placeId != null && placeId != 0) {
-                        "add_counter?placeId=$placeId"
-                    } else {
-                        "add_counter"
-                    }
-                    navController.navigate(destination)
-                }
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Добавить счётчик")
-            }
-        },
         topBar = {
             TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    if (placeId != null && placeId != 0) {
-                        IconButton(onClick = { navController.popBackStack() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                title = {
+                    Column {
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (currentPlace?.owner?.isNotBlank() == true) {
+                            Text(
+                                text = currentPlace.owner,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = { navController.popBackStack() }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
                     }
                 }
             )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { navController.navigate(Routes.addCounter(placeId)) },
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("Счётчик") }
+            )
         }
     ) { padding ->
-        Column(modifier = Modifier.padding(padding)) {
-            error?.let {
-                Snackbar { Text(it) }
-            }
-            if (counters.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
+        if (counters.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Speed,
+                        contentDescription = null,
+                        modifier = Modifier.size(56.dp),
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                    )
+                    Text("Нет счётчиков", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (placeId != null && placeId != 0) "В этом помещении нет счётчиков" else "Нет счётчиков",
-                        style = MaterialTheme.typography.titleMedium
+                        "Нажмите «+ Счётчик», чтобы добавить прибор учёта",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            } else {
-                LazyColumn {
-                    items(counters) { counter ->
-                        CounterItem(
-                            counter = counter,
-                            onDelete = {
-                                counterToDelete = counter
-                                showDeleteDialog = true
-                            },
-                            onClick = { navController.navigate("counter_detail/${counter.id}") },
-                            onEdit = {
-                                // Открываем диалог редактирования
-                                editingCounter = counter
-                                editName = counter.name
-                                editType = counter.type
-                                editUnit = counter.unit
-                                editCorrectionFactor = counter.correctionFactor.toString()
-                                editDigitLength = counter.digitLength.toString()
-                                editSerialNumber = counter.serialNumber
-                                showEditDialog = true
-                            }
-                        )
-                    }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(counters, key = { it.id }) { counter ->
+                    CounterItem(
+                        counter = counter,
+                        onClick = { navController.navigate(Routes.counterDetail(counter.id)) },
+                        onEdit = {
+                            editingCounter = counter
+                            editName = counter.name
+                            editType = counter.type
+                            editUnit = counter.unit
+                            editCorrectionFactor = counter.correctionFactor.toString()
+                            editDigitLength = counter.digitLength.toString()
+                            editSerialNumber = counter.serialNumber
+                        },
+                        onDelete = { counterToDelete = counter }
+                    )
                 }
             }
         }
     }
 
-    // --- ДИАЛОГ РЕДАКТИРОВАНИЯ СЧЁТЧИКА ---
-    if (showEditDialog && editingCounter != null) {
+    editingCounter?.let { target ->
         AlertDialog(
-            onDismissRequest = { showEditDialog = false },
+            onDismissRequest = { editingCounter = null },
             title = { Text("Редактировать счётчик") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(
                         value = editName,
                         onValueChange = { editName = it },
@@ -150,14 +165,16 @@ fun CounterListScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text("Тип", style = MaterialTheme.typography.bodySmall)
-                    Row {
-                        listOf("electricity" to "Свет", "water" to "Вода", "gas" to "Газ").forEach { (typeOption, label) ->
+                    Text("Тип ресурса", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MeterTypes.all.forEach { info ->
                             FilterChip(
-                                selected = editType == typeOption,
-                                onClick = { editType = typeOption },
-                                label = { Text(label) },
-                                modifier = Modifier.padding(end = 4.dp)
+                                selected = editType == info.key,
+                                onClick = {
+                                    editType = info.key
+                                    editUnit = info.defaultUnit
+                                },
+                                label = { Text(info.label) }
                             )
                         }
                     }
@@ -172,7 +189,7 @@ fun CounterListScreen(
                         value = editCorrectionFactor,
                         onValueChange = { editCorrectionFactor = it },
                         label = { Text("Поправочный коэффициент") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -189,12 +206,11 @@ fun CounterListScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val factor = editCorrectionFactor.toDoubleOrNull()
-                        val digits = editDigitLength.toIntOrNull()
-                        if (editName.isNotBlank() && factor != null && digits != null && digits > 0) {
-                            // Вызываем updateCounter из ViewModel
+                        val factor = parseNumberInput(editCorrectionFactor)
+                        val digits = editDigitLength.trim().toIntOrNull()
+                        if (editName.isNotBlank() && factor != null && factor > 0 && digits != null && digits > 0) {
                             viewModel.updateCounter(
-                                editingCounter!!.id,
+                                target.id,
                                 editName,
                                 editType,
                                 editUnit,
@@ -202,7 +218,7 @@ fun CounterListScreen(
                                 digits,
                                 editSerialNumber
                             )
-                            showEditDialog = false
+                            editingCounter = null
                         }
                     }
                 ) {
@@ -210,24 +226,22 @@ fun CounterListScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEditDialog = false }) {
+                TextButton(onClick = { editingCounter = null }) {
                     Text("Отмена")
                 }
             }
         )
     }
 
-    // --- ДИАЛОГ ПОДТВЕРЖДЕНИЯ УДАЛЕНИЯ ---
-    if (showDeleteDialog && counterToDelete != null) {
+    counterToDelete?.let { target ->
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
+            onDismissRequest = { counterToDelete = null },
             title = { Text("Удалить счётчик?") },
-            text = { Text("Вы уверены, что хотите удалить счётчик '${counterToDelete?.name}' вместе со всеми показаниями?") },
+            text = { Text("Счётчик «${target.name}» будет удалён вместе со всеми показаниями.") },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.deleteCounter(counterToDelete!!.id)
-                        showDeleteDialog = false
+                        viewModel.deleteCounter(target.id)
                         counterToDelete = null
                     }
                 ) {
@@ -235,10 +249,7 @@ fun CounterListScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    showDeleteDialog = false
-                    counterToDelete = null
-                }) {
+                TextButton(onClick = { counterToDelete = null }) {
                     Text("Отмена")
                 }
             }
@@ -246,50 +257,69 @@ fun CounterListScreen(
     }
 }
 
-// --- ЭЛЕМЕНТ СПИСКА СЧЁТЧИКА ---
 @Composable
-fun CounterItem(
+private fun CounterItem(
     counter: Counter,
-    onDelete: () -> Unit,
     onClick: () -> Unit,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
 ) {
-    Card(
+    val typeInfo = MeterTypes.getInfo(counter.type)
+    ElevatedCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-            .clickable { onClick() }
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Text(text = counter.name, style = MaterialTheme.typography.titleMedium)
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(typeInfo.accentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = typeInfo.icon,
+                    contentDescription = typeInfo.label,
+                    tint = typeInfo.accentColor
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Ед.: ${counter.unit}  |  Коэф.: ${counter.correctionFactor}",
-                    style = MaterialTheme.typography.bodySmall
+                    text = counter.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${counter.unit} · Коэф.: ${counter.correctionFactor}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (counter.serialNumber.isNotBlank()) {
                     Text(
-                        text = "Зав. №: ${counter.serialNumber}",
+                        text = "Зав. № ${counter.serialNumber}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            Row {
-                // Кнопка редактирования – вызывает onEdit
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = "Редактировать")
-                }
-                // Кнопка удаления – вызывает onDelete
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Удалить")
-                }
+            IconButton(onClick = onEdit) {
+                Icon(Icons.Rounded.Edit, contentDescription = "Редактировать")
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Rounded.Delete,
+                    contentDescription = "Удалить",
+                    tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                )
             }
         }
     }

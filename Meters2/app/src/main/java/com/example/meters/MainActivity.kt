@@ -4,45 +4,46 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.Apartment
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.meters.data.database.AppDatabase
 import com.example.meters.data.repository.MeterRepository
+import com.example.meters.data.repository.SettingsRepository
+import com.example.meters.ui.navigation.Routes
 import com.example.meters.ui.screens.*
 import com.example.meters.ui.theme.MetersTheme
-import com.example.meters.ui.viewmodel.MainViewModel
+import com.example.meters.ui.viewmodel.*
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val db = AppDatabase.getInstance(this)
-        val repository = MeterRepository(
-            db.counterDao(),
-            db.readingDao(),
-            db.placeDao()
-        )
+        val repository = MeterRepository(db.counterDao(), db.readingDao(), db.placeDao())
+        val settingsRepository = SettingsRepository(this)
+        val factory = AppViewModelFactory(repository, settingsRepository)
 
         setContent {
             MetersTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    val viewModel: MainViewModel = viewModel(
-                        factory = object : ViewModelProvider.Factory {
-                            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
-                                @Suppress("UNCHECKED_CAST")
-                                return MainViewModel(repository) as T
-                            }
-                        }
-                    )
-                    MeterAppNavHost(viewModel = viewModel)
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    MetersRootApp(factory = factory)
                 }
             }
         }
@@ -50,54 +51,95 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MeterAppNavHost(viewModel: MainViewModel) {
+private fun MetersRootApp(factory: AppViewModelFactory) {
     val navController = rememberNavController()
-    NavHost(navController = navController, startDestination = "main_menu") {
-        composable("main_menu") {
-            MainMenuScreen(navController = navController, viewModel = viewModel)
+    val placesViewModel: PlacesViewModel = viewModel(factory = factory)
+    val counterDetailViewModel: CounterDetailViewModel = viewModel(factory = factory)
+    val summaryViewModel: SummaryViewModel = viewModel(factory = factory)
+    val reportsViewModel: ReportsViewModel = viewModel(factory = factory)
+    val settingsViewModel: SettingsViewModel = viewModel(factory = factory)
+
+    val topLevelTabs = listOf(
+        Triple(Routes.PLACES, "Помещения", Icons.Rounded.Apartment),
+        Triple(Routes.SUMMARY, "Сводка", Icons.Rounded.Analytics),
+        Triple(Routes.REPORTS, "Отчёты", Icons.Rounded.Description)
+    )
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val showBottomBar = topLevelTabs.any { it.first == currentRoute }
+
+    Scaffold(
+        bottomBar = {
+            if (showBottomBar) {
+                NavigationBar {
+                    topLevelTabs.forEach { (route, label, icon) ->
+                        NavigationBarItem(
+                            selected = currentRoute == route,
+                            onClick = {
+                                navController.navigate(route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(icon, contentDescription = label) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
         }
-        composable("place_list") {
-            PlaceListScreen(viewModel = viewModel, navController = navController)
-        }
-        composable(
-            "add_place?placeId={placeId}",
-            arguments = listOf(navArgument("placeId") { defaultValue = 0 })
-        ) { backStackEntry ->
-            val placeId = backStackEntry.arguments?.getInt("placeId") ?: 0
-            AddPlaceScreen(viewModel, navController, placeId)
-        }
-        composable(
-            "place_detail/{placeId}",
-            arguments = listOf(navArgument("placeId") { type = NavType.IntType })
-        ) { backStackEntry ->
-            val placeId = backStackEntry.arguments?.getInt("placeId") ?: 0
-            CounterListScreen(placeId, viewModel, navController)
-        }
-        composable(
-            "add_counter?placeId={placeId}",
-            arguments = listOf(navArgument("placeId") { defaultValue = 0 })
-        ) { backStackEntry ->
-            val placeId = backStackEntry.arguments?.getInt("placeId") ?: 0
-            AddCounterScreen(viewModel, navController, placeId)
-        }
-        composable(
-            "counter_detail/{counterId}",
-            arguments = listOf(navArgument("counterId") { type = NavType.IntType })
-        ) { backStackEntry ->
-            val counterId = backStackEntry.arguments?.getInt("counterId") ?: 0
-            CounterDetailScreen(counterId, viewModel, navController)
-        }
-        composable("summary") {
-            SummaryScreen(viewModel, navController)
-        }
-        composable("reports_archive") {
-            ReportsArchiveScreen(viewModel, navController)
-        }
-        composable("settings") {
-            SettingsScreen(navController)
-        }
-        composable("export_pdf") {
-            ExportPdfScreen(viewModel, navController)
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = Routes.PLACES,
+            modifier = Modifier.padding(innerPadding)
+        ) {
+            composable(Routes.PLACES) {
+                PlaceListScreen(viewModel = placesViewModel, navController = navController)
+            }
+            composable(
+                Routes.ADD_PLACE_PATTERN,
+                arguments = listOf(navArgument("placeId") { type = NavType.IntType; defaultValue = 0 })
+            ) { entry ->
+                val placeId = entry.arguments?.getInt("placeId") ?: 0
+                AddPlaceScreen(placesViewModel, navController, placeId)
+            }
+            composable(
+                Routes.PLACE_DETAIL_PATTERN,
+                arguments = listOf(navArgument("placeId") { type = NavType.IntType })
+            ) { entry ->
+                val placeId = entry.arguments?.getInt("placeId") ?: 0
+                CounterListScreen(placeId, placesViewModel, navController)
+            }
+            composable(
+                Routes.ADD_COUNTER_PATTERN,
+                arguments = listOf(navArgument("placeId") { type = NavType.IntType; defaultValue = 0 })
+            ) { entry ->
+                val placeId = entry.arguments?.getInt("placeId") ?: 0
+                AddCounterScreen(placesViewModel, navController, placeId)
+            }
+            composable(
+                Routes.COUNTER_DETAIL_PATTERN,
+                arguments = listOf(navArgument("counterId") { type = NavType.IntType })
+            ) { entry ->
+                val counterId = entry.arguments?.getInt("counterId") ?: 0
+                CounterDetailScreen(counterId, counterDetailViewModel, navController)
+            }
+            composable(Routes.SUMMARY) {
+                SummaryScreen(summaryViewModel, reportsViewModel, navController)
+            }
+            composable(Routes.REPORTS) {
+                ReportsArchiveScreen(reportsViewModel, navController)
+            }
+            composable(Routes.SETTINGS) {
+                SettingsScreen(settingsViewModel, navController)
+            }
+            composable(Routes.EXPORT_PDF) {
+                ExportPdfScreen(reportsViewModel, navController)
+            }
         }
     }
 }

@@ -1,14 +1,13 @@
 package com.example.meters.ui.screens
 
-import android.content.Context
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,43 +15,41 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import com.example.meters.ui.viewmodel.MainViewModel
+import com.example.meters.ui.viewmodel.ReportsViewModel
 import kotlinx.coroutines.launch
-import java.io.File
 import java.util.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExportPdfScreen(
-    viewModel: MainViewModel,
+    viewModel: ReportsViewModel,
     navController: NavController
 ) {
     val context = LocalContext.current
-    val places by viewModel.places.collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val places by viewModel.places.collectAsState()
+    val savedSettings by viewModel.settingsRepository.settings.collectAsState()
 
-    val months = listOf("Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
-        "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь")
+    val months = listOf(
+        "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+        "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
+    )
     val currentYear = Calendar.getInstance().get(Calendar.YEAR)
     val years = (currentYear - 10..currentYear + 1).toList()
 
     var selectedMonthIndex by remember { mutableStateOf(Calendar.getInstance().get(Calendar.MONTH)) }
     var selectedYear by remember { mutableStateOf(currentYear) }
-    var landlord by remember { mutableStateOf("") }
-    var representative by remember { mutableStateOf("") }
+    var landlord by remember(savedSettings.landlord) { mutableStateOf(savedSettings.landlord) }
+    var representative by remember(savedSettings.landlordRepresentative) {
+        mutableStateOf(savedSettings.landlordRepresentative)
+    }
     var selectedPlaceId by remember { mutableStateOf<Int?>(null) }
     var exportAll by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-
     var expandedMonth by remember { mutableStateOf(false) }
     var expandedYear by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-        landlord = prefs.getString("landlord_name", "") ?: ""
-        representative = prefs.getString("representative_name", "") ?: ""
-    }
 
     val saveFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
@@ -68,16 +65,12 @@ fun ExportPdfScreen(
                         viewModel.generateActPdf(context, selectedPlaceId!!, selectedMonthIndex, selectedYear, landlord, representative)
                     }
                     if (result != null) {
-                        context.contentResolver.openOutputStream(uri)?.use { outputStream ->
-                            result.inputStream().use { inputStream ->
-                                inputStream.copyTo(outputStream)
-                            }
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            result.inputStream().use { input -> input.copyTo(out) }
                         }
-                        val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-                        prefs.edit().putString("landlord_name", landlord).apply()
-                        prefs.edit().putString("representative_name", representative).apply()
-                        Toast.makeText(context, "PDF сохранён", Toast.LENGTH_SHORT).show()
+                        viewModel.settingsRepository.saveActSigners(landlord, representative)
                         result.delete()
+                        snackbarHostState.showSnackbar("PDF сохранён")
                     } else {
                         errorMessage = "Не удалось создать PDF"
                     }
@@ -93,69 +86,74 @@ fun ExportPdfScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Экспорт в PDF") },
+                title = { Text("Экспорт акта в PDF") },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
                     }
                 }
             )
-        }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         Column(
             modifier = Modifier
+                .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Месяц
-            ExposedDropdownMenuBox(
-                expanded = expandedMonth,
-                onExpandedChange = { expandedMonth = it }
-            ) {
-                OutlinedTextField(
-                    value = months[selectedMonthIndex],
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Месяц") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedMonth) },
-                    modifier = Modifier.fillMaxWidth().menuAnchor()
-                )
-                DropdownMenu(
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ExposedDropdownMenuBox(
                     expanded = expandedMonth,
-                    onDismissRequest = { expandedMonth = false }
+                    onExpandedChange = { expandedMonth = it },
+                    modifier = Modifier.weight(1.4f)
                 ) {
-                    months.forEachIndexed { index, month ->
-                        DropdownMenuItem(
-                            text = { Text(month) },
-                            onClick = { selectedMonthIndex = index; expandedMonth = false }
-                        )
+                    OutlinedTextField(
+                        value = months[selectedMonthIndex],
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Месяц") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedMonth) },
+                        modifier = Modifier.fillMaxWidth().menuAnchor()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = expandedMonth,
+                        onDismissRequest = { expandedMonth = false }
+                    ) {
+                        months.forEachIndexed { index, month ->
+                            DropdownMenuItem(
+                                text = { Text(month) },
+                                onClick = { selectedMonthIndex = index; expandedMonth = false }
+                            )
+                        }
                     }
                 }
-            }
 
-            // Год
-            ExposedDropdownMenuBox(
-                expanded = expandedYear,
-                onExpandedChange = { expandedYear = it }
-            ) {
-                OutlinedTextField(
-                    value = selectedYear.toString(),
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Год") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedYear) },
-                    modifier = Modifier.fillMaxWidth().menuAnchor()
-                )
-                DropdownMenu(
+                ExposedDropdownMenuBox(
                     expanded = expandedYear,
-                    onDismissRequest = { expandedYear = false }
+                    onExpandedChange = { expandedYear = it },
+                    modifier = Modifier.weight(1f)
                 ) {
-                    years.forEach { year ->
-                        DropdownMenuItem(
-                            text = { Text(year.toString()) },
-                            onClick = { selectedYear = year; expandedYear = false }
-                        )
+                    OutlinedTextField(
+                        value = selectedYear.toString(),
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Год") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedYear) },
+                        modifier = Modifier.fillMaxWidth().menuAnchor()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = expandedYear,
+                        onDismissRequest = { expandedYear = false }
+                    ) {
+                        years.forEach { year ->
+                            DropdownMenuItem(
+                                text = { Text(year.toString()) },
+                                onClick = { selectedYear = year; expandedYear = false }
+                            )
+                        }
                     }
                 }
             }
@@ -175,28 +173,43 @@ fun ExportPdfScreen(
                 singleLine = true
             )
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { exportAll = !exportAll }
+            ) {
                 Checkbox(checked = exportAll, onCheckedChange = { exportAll = it })
-                Text("Все помещения")
+                Text("Сформировать по всем помещениям")
             }
 
             if (!exportAll) {
                 if (places.isEmpty()) {
-                    Text("Нет помещений")
+                    Text("Нет помещений", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    LazyColumn(modifier = Modifier.height(150.dp)) {
-                        items(places) { place ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(
-                                    selected = selectedPlaceId == place.id,
-                                    onClick = { selectedPlaceId = place.id }
-                                )
-                                Text("${place.name} (${place.owner.ifBlank { "без владельца" }})")
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            places.forEach { place ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { selectedPlaceId = place.id }
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    RadioButton(
+                                        selected = selectedPlaceId == place.id,
+                                        onClick = { selectedPlaceId = place.id }
+                                    )
+                                    Text("${place.name} (${place.owner.ifBlank { "без владельца" }})")
+                                }
                             }
                         }
                     }
                 }
             }
+
+            errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             Button(
                 onClick = {
@@ -208,19 +221,19 @@ fun ExportPdfScreen(
                         errorMessage = "Выберите помещение"
                         return@Button
                     }
-                    saveFileLauncher.launch("Акт_${System.currentTimeMillis()}.pdf")
+                    saveFileLauncher.launch("Акт_${months[selectedMonthIndex]}_$selectedYear.pdf")
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
                 enabled = !isGenerating
             ) {
                 if (isGenerating) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(8.dp))
                 }
                 Text(if (isGenerating) "Генерация..." else "Создать PDF")
             }
-
-            errorMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }
 }

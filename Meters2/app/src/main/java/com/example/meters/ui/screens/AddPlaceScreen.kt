@@ -1,93 +1,102 @@
 package com.example.meters.ui.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import com.example.meters.ui.viewmodel.MainViewModel
-import kotlinx.coroutines.flow.first
+import com.example.meters.data.database.Place
+import com.example.meters.ui.viewmodel.PlacesViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddPlaceScreen(
-    viewModel: MainViewModel,
+    viewModel: PlacesViewModel,
     navController: NavController,
-    placeId: Int? = null
+    placeId: Int = 0
 ) {
-    var place by remember { mutableStateOf<com.example.meters.data.database.Place?>(null) }
+    var place by remember { mutableStateOf<Place?>(null) }
     var name by remember { mutableStateOf("") }
     var owner by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
+    var nameError by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
 
     LaunchedEffect(placeId) {
-        if (placeId != null && placeId > 0) {
+        if (placeId > 0) {
             isLoading = true
-            val allPlaces = viewModel.places.first()
-            place = allPlaces.find { it.id == placeId }
-            if (place != null) {
-                name = place!!.name
-                owner = place!!.owner
+            place = viewModel.getPlaceById(placeId)
+            place?.let {
+                name = it.name
+                owner = it.owner
             }
             isLoading = false
         }
     }
 
-    val isEditing = placeId != null && placeId > 0 && place != null
+    val isEditing = placeId > 0 && place != null
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (isEditing) "Редактировать помещение" else "Добавить помещение") },
+                title = { Text(if (isEditing) "Редактировать помещение" else "Новое помещение") },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
                     }
                 }
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (isLoading) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
-                }
-            } else {
+        if (isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = {
+                        name = it
+                        if (nameError != null) nameError = null
+                    },
                     label = { Text("Название помещения") },
+                    placeholder = { Text("Например: Офис 204") },
+                    isError = nameError != null,
+                    supportingText = nameError?.let { msg -> { Text(msg) } },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
                 OutlinedTextField(
                     value = owner,
                     onValueChange = { owner = it },
-                    label = { Text("Владелец") },
+                    label = { Text("Владелец / арендатор") },
                     placeholder = { Text("Например: Иванов И.И.") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
-                error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error)
-                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Button(
                     onClick = {
                         if (name.isBlank()) {
-                            error = "Введите название"
+                            nameError = "Введите название помещения"
                             return@Button
                         }
                         if (isEditing && place != null) {
@@ -97,7 +106,9 @@ fun AddPlaceScreen(
                         }
                         navController.popBackStack()
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
                 ) {
                     Text(if (isEditing) "Обновить" else "Сохранить")
                 }

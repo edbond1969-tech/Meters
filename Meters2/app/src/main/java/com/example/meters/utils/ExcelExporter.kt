@@ -4,7 +4,7 @@ import android.content.Context
 import com.example.meters.data.database.Counter
 import com.example.meters.data.database.Place
 import com.example.meters.data.database.Reading
-import com.example.meters.ui.screens.SummaryItem
+import com.example.meters.ui.model.SummaryItem
 import jxl.Workbook
 import jxl.write.Label
 import jxl.write.WritableSheet

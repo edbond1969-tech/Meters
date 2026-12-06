@@ -1,22 +1,37 @@
 package com.example.meters.ui.screens
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.example.meters.data.database.Reading
-import com.example.meters.ui.viewmodel.MainViewModel
+import com.example.meters.ui.components.MeterTypes
+import com.example.meters.ui.components.formatMeterValue
+import com.example.meters.ui.components.parseNumberInput
+import com.example.meters.ui.viewmodel.CounterDetailViewModel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
@@ -25,34 +40,32 @@ import java.util.*
 @Composable
 fun CounterDetailScreen(
     counterId: Int,
-    viewModel: MainViewModel,
+    viewModel: CounterDetailViewModel,
     navController: NavController
 ) {
     val scope = rememberCoroutineScope()
-    val counters by viewModel.counters.collectAsState(initial = emptyList())
-    val counter = counters.find { it.id == counterId }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val counter by viewModel.counter.collectAsState()
     val readings by viewModel.readings.collectAsState()
+
+    var showAddSheet by remember { mutableStateOf(false) }
     var newValue by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    var showEditDialog by remember { mutableStateOf(false) }
-    var editingReading by remember { mutableStateOf<Reading?>(null) }
-    var editValue by remember { mutableStateOf("") }
-
-    var showDatePicker by remember { mutableStateOf(false) }
+    var inputError by remember { mutableStateOf<String?>(null) }
     var selectedDate by remember { mutableStateOf(System.currentTimeMillis()) }
+    var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
 
-    // Состояние для диалога удаления
-    var showDeleteDialog by remember { mutableStateOf<Reading?>(null) }
+    var editingReading by remember { mutableStateOf<Reading?>(null) }
+    var editValue by remember { mutableStateOf("") }
+    var deletingReading by remember { mutableStateOf<Reading?>(null) }
 
     LaunchedEffect(counterId) {
-        viewModel.loadReadings(counterId)
+        viewModel.selectCounter(counterId)
     }
 
     val lastReading = readings.firstOrNull()
-    val dateFormat = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+    val typeInfo = MeterTypes.getInfo(counter?.type ?: "electricity")
 
     Scaffold(
         topBar = {
@@ -62,156 +75,237 @@ fun CounterDetailScreen(
                         Text(counter?.name ?: "Счётчик")
                         if (counter?.serialNumber?.isNotBlank() == true) {
                             Text(
-                                text = "Зав. №: ${counter.serialNumber}",
+                                text = "Зав. № ${counter?.serialNumber}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Назад")
                     }
                 }
             )
-        }
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = {
+                    selectedDate = System.currentTimeMillis()
+                    inputError = null
+                    showAddSheet = true
+                },
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("Показание") }
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
-                .padding(padding)
-                .padding(16.dp)
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            item {
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
                 ) {
-                    Text("Внести показание", style = MaterialTheme.typography.titleMedium)
-
-                    if (lastReading != null) {
-                        Text(
-                            text = "Последнее: ${lastReading.value} ${counter?.unit ?: ""}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = newValue,
-                        onValueChange = { newValue = it },
-                        label = { Text("Новое показание (${counter?.unit ?: "ед."})") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !saving
-                    )
-
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(
-                            onClick = { showDatePicker = true },
-                            modifier = Modifier.weight(1f)
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(typeInfo.accentColor.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text("📅 ${SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(selectedDate))}")
+                            Icon(typeInfo.icon, contentDescription = null, tint = typeInfo.accentColor)
                         }
-                        TextButton(
-                            onClick = { showTimePicker = true },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("🕒 ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(selectedDate))}")
-                        }
-                    }
-
-                    error?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error)
-                    }
-
-                    Button(
-                        onClick = {
-                            val value = newValue.toDoubleOrNull()
-                            if (value == null) {
-                                error = "Введите корректное число"
-                                return@Button
-                            }
-                            scope.launch {
-                                saving = true
-                                val success = viewModel.saveReading(counterId, value, selectedDate)
-                                saving = false
-                                if (success) {
-                                    newValue = ""
-                                    error = null
-                                    selectedDate = System.currentTimeMillis()
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Текущее показание",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (lastReading != null) {
+                                    "${formatMeterValue(lastReading.value, counter?.digitLength ?: 7)} ${counter?.unit ?: ""}"
                                 } else {
-                                    error = "Ошибка сохранения"
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !saving
-                    ) {
-                        if (saving) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                        } else {
-                            Text("Сохранить")
+                                    "Нет данных"
+                                },
+                                style = MaterialTheme.typography.titleLarge.merge(
+                                    TextStyle(fontFeatureSettings = "tnum")
+                                )
+                            )
+                            Text(
+                                text = "Коэф.: ${counter?.correctionFactor ?: 1.0} · Разрядов: ${counter?.digitLength ?: 7}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            if (readings.size >= 2) {
+                item {
+                    ConsumptionMiniChart(
+                        readings = readings.take(8).reversed(),
+                        unit = counter?.unit ?: "",
+                        accentColor = typeInfo.accentColor
+                    )
+                }
+            }
 
-            Text("История", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp))
+            item {
+                Text(
+                    text = "История показаний (${readings.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
 
             if (readings.isEmpty()) {
-                Text("Пока нет показаний", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-            } else {
-                LazyColumn {
-                    items(readings) { reading ->
-                        ReadingItem(
-                            reading = reading,
-                            unit = counter?.unit ?: "",
-                            digitLength = counter?.digitLength ?: 7,
-                            onEdit = {
-                                editingReading = reading
-                                editValue = reading.value.toString()
-                                showEditDialog = true
-                            },
-                            onDelete = {
-                                showDeleteDialog = reading
-                            }
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        Text(
+                            text = "Записей пока нет. Нажмите «+ Показание», чтобы внести первое значение.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(16.dp)
                         )
+                    }
+                }
+            } else {
+                items(readings, key = { it.id }) { reading ->
+                    ReadingItem(
+                        reading = reading,
+                        unit = counter?.unit ?: "",
+                        digitLength = counter?.digitLength ?: 7,
+                        onEdit = {
+                            editingReading = reading
+                            editValue = reading.value.toString()
+                        },
+                        onDelete = { deletingReading = reading }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showAddSheet) {
+        ModalBottomSheet(onDismissRequest = { showAddSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Новое показание", style = MaterialTheme.typography.titleLarge)
+                if (lastReading != null) {
+                    Text(
+                        text = "Предыдущее: ${formatMeterValue(lastReading.value, counter?.digitLength ?: 7)} ${counter?.unit ?: ""}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                OutlinedTextField(
+                    value = newValue,
+                    onValueChange = {
+                        newValue = it
+                        if (inputError != null) inputError = null
+                    },
+                    label = { Text("Значение (${counter?.unit ?: "ед."})") },
+                    isError = inputError != null,
+                    supportingText = inputError?.let { msg -> { Text(msg) } },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !saving
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(SimpleDateFormat("dd.MM.yyyy", Locale.getDefault()).format(Date(selectedDate)))
+                    }
+                    OutlinedButton(
+                        onClick = { showTimePicker = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(selectedDate)))
+                    }
+                }
+                Button(
+                    onClick = {
+                        val parsed = parseNumberInput(newValue)
+                        if (parsed == null || parsed < 0) {
+                            inputError = "Введите корректное число"
+                            return@Button
+                        }
+                        scope.launch {
+                            saving = true
+                            val result = viewModel.saveReading(counterId, parsed, selectedDate)
+                            saving = false
+                            if (result.isSuccess) {
+                                newValue = ""
+                                showAddSheet = false
+                                snackbarHostState.showSnackbar("Показание сохранено")
+                            } else {
+                                inputError = "Ошибка сохранения"
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                    enabled = !saving
+                ) {
+                    if (saving) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Сохранить")
                     }
                 }
             }
         }
     }
 
-    // Диалог подтверждения удаления
-    if (showDeleteDialog != null) {
+    deletingReading?.let { target ->
+        val formattedDate = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(target.date))
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = null },
-            title = { Text("Удалить показание") },
-            text = {
-                val formattedDate = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
-                    .format(Date(showDeleteDialog!!.date))
-                Text("Вы действительно хотите удалить запись от $formattedDate?")
-            },
+            onDismissRequest = { deletingReading = null },
+            title = { Text("Удалить показание?") },
+            text = { Text("Запись от $formattedDate будет удалена, а расход пересчитан.") },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val reading = showDeleteDialog
-                        if (reading != null) {
-                            scope.launch {
-                                val success = viewModel.deleteReading(counterId, reading.id)
-                                if (!success) {
-                                    error = "Не удалось удалить запись"
-                                }
-                                showDeleteDialog = null
+                        scope.launch {
+                            val res = viewModel.deleteReading(counterId, target.id)
+                            deletingReading = null
+                            if (res.isFailure) {
+                                snackbarHostState.showSnackbar("Не удалось удалить запись")
                             }
-                        } else {
-                            showDeleteDialog = null
                         }
                     }
                 ) {
@@ -219,43 +313,37 @@ fun CounterDetailScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = null }) {
-                    Text("Отмена")
-                }
+                TextButton(onClick = { deletingReading = null }) { Text("Отмена") }
             }
         )
     }
 
-    // Диалог редактирования
-    if (showEditDialog && editingReading != null) {
+    editingReading?.let { target ->
         AlertDialog(
-            onDismissRequest = { showEditDialog = false },
+            onDismissRequest = { editingReading = null },
             title = { Text("Редактировать показание") },
             text = {
-                Column {
-                    Text("Текущее значение: ${editingReading?.value}")
-                    Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Текущее значение: ${target.value}")
                     OutlinedTextField(
                         value = editValue,
                         onValueChange = { editValue = it },
                         label = { Text("Новое значение") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val newVal = editValue.toDoubleOrNull()
-                        if (newVal == null) return@TextButton
+                        val newVal = parseNumberInput(editValue) ?: return@TextButton
                         scope.launch {
-                            val success = viewModel.updateReading(counterId, editingReading!!.id, newVal)
-                            if (success) {
-                                showEditDialog = false
-                                editingReading = null
-                            } else {
-                                error = "Ошибка обновления"
+                            val res = viewModel.updateReading(counterId, target.id, newVal)
+                            editingReading = null
+                            if (res.isFailure) {
+                                snackbarHostState.showSnackbar("Ошибка обновления")
                             }
                         }
                     }
@@ -264,9 +352,7 @@ fun CounterDetailScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEditDialog = false }) {
-                    Text("Отмена")
-                }
+                TextButton(onClick = { editingReading = null }) { Text("Отмена") }
             }
         )
     }
@@ -275,7 +361,11 @@ fun CounterDetailScreen(
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             onDateSelected = { timestamp ->
-                selectedDate = timestamp
+                val oldCal = Calendar.getInstance().apply { timeInMillis = selectedDate }
+                val newCal = Calendar.getInstance().apply { timeInMillis = timestamp }
+                newCal.set(Calendar.HOUR_OF_DAY, oldCal.get(Calendar.HOUR_OF_DAY))
+                newCal.set(Calendar.MINUTE, oldCal.get(Calendar.MINUTE))
+                selectedDate = newCal.timeInMillis
                 showDatePicker = false
             }
         )
@@ -285,10 +375,10 @@ fun CounterDetailScreen(
         TimePickerDialog(
             onDismissRequest = { showTimePicker = false },
             onTimeSelected = { hour, minute ->
-                val calendar = Calendar.getInstance().apply { timeInMillis = selectedDate }
-                calendar.set(Calendar.HOUR_OF_DAY, hour)
-                calendar.set(Calendar.MINUTE, minute)
-                selectedDate = calendar.timeInMillis
+                val cal = Calendar.getInstance().apply { timeInMillis = selectedDate }
+                cal.set(Calendar.HOUR_OF_DAY, hour)
+                cal.set(Calendar.MINUTE, minute)
+                selectedDate = cal.timeInMillis
                 showTimePicker = false
             }
         )
@@ -296,7 +386,61 @@ fun CounterDetailScreen(
 }
 
 @Composable
-fun ReadingItem(
+private fun ConsumptionMiniChart(
+    readings: List<Reading>,
+    unit: String,
+    accentColor: androidx.compose.ui.graphics.Color
+) {
+    val maxVal = readings.maxOfOrNull { it.adjustedConsumption.coerceAtLeast(0.0) }?.takeIf { it > 0 } ?: 1.0
+    val shortDate = SimpleDateFormat("dd.MM", Locale.getDefault())
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text("Динамика расхода ($unit)", style = MaterialTheme.typography.titleMedium)
+            Spacer(modifier = Modifier.height(12.dp))
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(90.dp)
+            ) {
+                val count = readings.size.coerceAtLeast(1)
+                val slotWidth = size.width / count
+                val barWidth = (slotWidth * 0.52f).coerceAtMost(36.dp.toPx())
+                readings.forEachIndexed { index, r ->
+                    val ratio = (r.adjustedConsumption.coerceAtLeast(0.0) / maxVal).toFloat()
+                    val barHeight = (size.height * ratio).coerceAtLeast(4.dp.toPx())
+                    val left = index * slotWidth + (slotWidth - barWidth) / 2f
+                    val top = size.height - barHeight
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = if (index == readings.lastIndex) 1f else 0.55f),
+                        topLeft = Offset(left, top),
+                        size = Size(barWidth, barHeight),
+                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                readings.forEach { r ->
+                    Text(
+                        text = shortDate.format(Date(r.date)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadingItem(
     reading: Reading,
     unit: String,
     digitLength: Int,
@@ -304,28 +448,52 @@ fun ReadingItem(
     onDelete: () -> Unit
 ) {
     val dateFormat = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
-    val formattedValue = String.format("%0${digitLength}d", reading.value.toInt())
-    Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+    val formattedValue = formatMeterValue(reading.value, digitLength)
+    val isNegative = reading.adjustedConsumption < 0
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp)
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = dateFormat.format(Date(reading.date)), style = MaterialTheme.typography.bodySmall)
-                Text(text = "Сырое: $formattedValue $unit", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = dateFormat.format(Date(reading.date)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "$formattedValue $unit",
+                    style = MaterialTheme.typography.titleMedium.merge(
+                        TextStyle(fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold)
+                    )
+                )
                 Text(
                     text = "Расход: ${String.format(Locale.getDefault(), "%.2f", reading.adjustedConsumption)} $unit",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (reading.adjustedConsumption > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = when {
+                        isNegative -> MaterialTheme.colorScheme.error
+                        reading.adjustedConsumption > 0 -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
             Row {
                 IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = "Редактировать")
+                    Icon(Icons.Rounded.Edit, contentDescription = "Редактировать")
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Удалить")
+                    Icon(
+                        Icons.Rounded.Delete,
+                        contentDescription = "Удалить",
+                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                    )
                 }
             }
         }
@@ -342,26 +510,17 @@ fun DatePickerDialog(
     AlertDialog(
         onDismissRequest = onDismissRequest,
         title = { Text("Выберите дату") },
-        text = {
-            DatePicker(
-                state = datePickerState,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
+        text = { DatePicker(state = datePickerState, modifier = Modifier.fillMaxWidth()) },
         confirmButton = {
             TextButton(
                 onClick = {
-                    datePickerState.selectedDateMillis?.let { onDateSelected(it) }
+                    datePickerState.selectedDateMillis?.let(onDateSelected)
                     onDismissRequest()
                 }
-            ) {
-                Text("Выбрать")
-            }
+            ) { Text("Выбрать") }
         },
         dismissButton = {
-            TextButton(onClick = onDismissRequest) {
-                Text("Отмена")
-            }
+            TextButton(onClick = onDismissRequest) { Text("Отмена") }
         }
     )
 }
@@ -380,26 +539,17 @@ fun TimePickerDialog(
     AlertDialog(
         onDismissRequest = onDismissRequest,
         title = { Text("Выберите время") },
-        text = {
-            TimePicker(
-                state = timePickerState,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
+        text = { TimePicker(state = timePickerState, modifier = Modifier.fillMaxWidth()) },
         confirmButton = {
             TextButton(
                 onClick = {
                     onTimeSelected(timePickerState.hour, timePickerState.minute)
                     onDismissRequest()
                 }
-            ) {
-                Text("Выбрать")
-            }
+            ) { Text("Выбрать") }
         },
         dismissButton = {
-            TextButton(onClick = onDismissRequest) {
-                Text("Отмена")
-            }
+            TextButton(onClick = onDismissRequest) { Text("Отмена") }
         }
     )
 }

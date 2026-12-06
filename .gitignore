@@ -1,0 +1,8 @@
+
+*.zip
+*.apk
+*.iml
+.idea/
+**/build/
+**/release/
+local.properties
